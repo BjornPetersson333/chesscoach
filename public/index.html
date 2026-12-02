@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ChessCoach — Learn Chess from Your Own Play</title>
+    <link rel="stylesheet" href="/vendor/chessboardjs/chessboard.min.css" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">♞</span>
+        <div>
+          <h1>ChessCoach</h1>
+          <p class="subtitle">AI-guided chess training from your own moves</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <span id="active-mode-badge" class="mode-badge">Mode: Full game</span>
+        <button id="open-mode-modal-btn" type="button" class="btn btn-secondary">
+          Change Mode
+        </button>
+      </div>
+    </header>
+
+    <div id="api-key-banner" class="alert-banner hidden" role="status">
+      <strong>Gemini API key not configured:</strong> Set <code>GEMINI_API_KEY</code> in your
+      environment or <code>.env</code> file and restart the server to receive AI coaching.
+    </div>
+
+    <main class="workspace">
+      <section class="board-column" aria-label="Chessboard and controls">
+        <div class="status-strip">
+          <span id="turn-indicator" class="status-pill">White to move</span>
+          <span id="game-status-text" class="game-status">In progress</span>
+        </div>
+
+        <div class="board-frame">
+          <div id="board"></div>
+        </div>
+
+        <p class="board-hint">
+          Drag a piece or click a piece then a highlighted square to play a legal move.
+        </p>
+
+        <div class="controls-row">
+          <button id="undo-btn" type="button" class="btn btn-secondary">Undo</button>
+          <button id="reset-btn" type="button" class="btn btn-secondary">Reset</button>
+          <button id="flip-btn" type="button" class="btn btn-secondary">Flip Board</button>
+
+          <label class="toggle-label" title="Have the opponent reply automatically after each move">
+            <input id="auto-reply-toggle" type="checkbox" checked />
+            <span>Opponent auto-reply</span>
+          </label>
+        </div>
+
+        <div class="moves-card">
+          <div class="moves-header">
+            <h2>Move History</h2>
+            <span id="phase-focus-tag" class="muted-tag"></span>
+          </div>
+          <div id="move-history" class="move-history">No moves played yet.</div>
+        </div>
+      </section>
+
+      <section class="coach-column" aria-label="AI Coach feedback">
+        <div class="coach-header">
+          <div>
+            <h2>AI Coach</h2>
+            <p id="coach-mode-summary" class="coach-subtitle">
+              Make a move on the board to get plain-language coaching.
+            </p>
+          </div>
+          <div id="coach-loading" class="loading-pill hidden" aria-live="polite">
+            Thinking…
+          </div>
+        </div>
+
+        <div class="roadmap-note" role="note">
+          <strong>Planned next steps:</strong> Engine-verified analysis (<strong>Stockfish</strong>)
+          and showing what strong master players played in similar positions are planned next steps.
+          Current coaching is generated directly by Gemini from the board position.
+        </div>
+
+        <div id="coach-error" class="coach-error hidden" role="alert"></div>
+
+        <div id="feedback-list" class="feedback-list" aria-live="polite">
+          <div id="feedback-empty" class="feedback-empty">
+            <p><strong>Ready when you are.</strong></p>
+            <p>
+              Play your first move on the board. After every move, ChessCoach explains what the
+              move did well or badly, one concept to learn, and a follow-up question.
+            </p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Start / Mode Selection Modal -->
+    <div id="mode-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="mode-modal-title">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="mode-modal-title">Choose What to Train</h2>
+          <p>
+            Pick a training focus to start from a representative position and tailor the AI coach's
+            feedback to that phase of the game.
+          </p>
+        </div>
+
+        <div id="mode-grid" class="mode-grid"></div>
+
+        <div class="modal-footer">
+          <button id="close-mode-modal-btn" type="button" class="btn btn-secondary hidden">
+            Keep Current Game
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <script src="/vendor/jquery/jquery.min.js"></script>
+    <script src="/vendor/chessboardjs/chessboard.min.js"></script>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

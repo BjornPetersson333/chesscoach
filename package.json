@@ -1,0 +1,16 @@
+{
+  "name": "chesscoach",
+  "version": "1.0.0",
+  "description": "ChessCoach - Minimal AI-powered chess coaching web app using Gemini, chessboard.js, and chess.js",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@chrisoakman/chessboardjs": "^1.0.0",
+    "chess.js": "^1.0.0-beta.8",
+    "jquery": "^3.7.1"
+  }
+}
