@@ -21,6 +21,8 @@ const openModeModalBtn = document.getElementById('open-mode-modal-btn');
 const closeModeModalBtn = document.getElementById('close-mode-modal-btn');
 const modeModalEl = document.getElementById('mode-modal');
 const modeGridEl = document.getElementById('mode-grid');
+const saveGameBtn = document.getElementById('save-game-btn');
+const savedGamesListEl = document.getElementById('saved-games-list');
 
 let phases = [];
 let activePhase = {
@@ -79,8 +81,14 @@ function updateBoardStatus() {
   }
   gameStatusEl.textContent = statusText;
 
-  const pgn = game.pgn();
-  moveHistoryEl.textContent = pgn || 'No moves played yet.';
+  // Show just the moves in the history panel. The full PGN (with the standard header
+  // tags and result token) is still used internally for saving and reloading games.
+  const fullPgn = game.pgn();
+  const movesOnly = fullPgn
+    .replace(/\[[^\]]*\]\s*/g, '') // drop [Event "?"], [Date ...], etc.
+    .replace(/\s*\*\s*$/, '') // drop a trailing "*" (game-in-progress result)
+    .trim();
+  moveHistoryEl.textContent = movesOnly || 'No moves played yet.';
   undoBtn.disabled = isBusy || game.history().length === 0;
   resetBtn.disabled = isBusy;
   applyLastMoveHighlight();
@@ -118,7 +126,6 @@ function renderFeedbackList() {
     const sections = [
       { label: 'What the move did', value: entry.assessment },
       { label: 'Concept to learn', value: entry.concept },
-      { label: 'Follow-up question', value: entry.followUpQuestion },
     ];
 
     for (const sec of sections) {
@@ -131,6 +138,44 @@ function renderFeedbackList() {
       text.textContent = sec.value;
       block.append(lbl, text);
       card.appendChild(block);
+    }
+
+    // Opponent explanation — sits above the follow-up question.
+    if (entry.opponentReply) {
+      const oppBlock = document.createElement('div');
+      oppBlock.className = 'opponent-explain';
+
+      if (entry.opponentExplanation) {
+        const lbl = document.createElement('span');
+        lbl.className = 'feedback-label';
+        lbl.textContent = `Why the opponent played ${entry.opponentReply}`;
+        const text = document.createElement('div');
+        text.className = 'opponent-answer';
+        text.textContent = entry.opponentExplanation;
+        oppBlock.append(lbl, text);
+      } else {
+        const explainBtn = document.createElement('button');
+        explainBtn.type = 'button';
+        explainBtn.className = 'explain-btn';
+        explainBtn.textContent = `Why did the opponent play ${entry.opponentReply}?`;
+        explainBtn.addEventListener('click', () => handleExplainOpponent(entry, explainBtn));
+        oppBlock.appendChild(explainBtn);
+      }
+
+      card.appendChild(oppBlock);
+    }
+
+    // Follow-up question (after the opponent explanation).
+    if (entry.followUpQuestion) {
+      const fuBlock = document.createElement('div');
+      fuBlock.className = 'feedback-section';
+      const lbl = document.createElement('span');
+      lbl.className = 'feedback-label';
+      lbl.textContent = 'Follow-up question';
+      const text = document.createElement('span');
+      text.textContent = entry.followUpQuestion;
+      fuBlock.append(lbl, text);
+      card.appendChild(fuBlock);
     }
 
     const replyBox = document.createElement('div');
@@ -221,6 +266,41 @@ async function handleFollowUpReply(entry, studentReply, submitBtn, input) {
   }
 }
 
+async function handleExplainOpponent(entry, btn) {
+  if (isBusy) return;
+  btn.disabled = true;
+  const originalLabel = btn.textContent;
+  btn.textContent = 'Thinking…';
+  coachErrorEl.classList.add('hidden');
+
+  try {
+    const res = await fetch('/api/explain-opponent', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fen: entry.fenAfterOpponent,
+        previousFen: entry.fenAfterMove,
+        move: entry.opponentReply,
+        playerColor: entry.playerColor,
+        phase: activePhase.id,
+      }),
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(extractCoachErrorMessage(res, data));
+    }
+
+    entry.opponentExplanation = data.explanation;
+    renderFeedbackList();
+  } catch (err) {
+    coachErrorEl.textContent = err.message || 'Coach is busy, try again shortly.';
+    coachErrorEl.classList.remove('hidden');
+    btn.disabled = false;
+    btn.textContent = originalLabel;
+  }
+}
+
 function setBusy(nextBusy) {
   isBusy = nextBusy;
   coachLoadingEl.classList.toggle('hidden', !nextBusy);
@@ -279,11 +359,14 @@ async function handleUserMove(moveResult, previousFen) {
       san: moveResult.san,
       moveLabel,
       phaseLabel: activePhase.label,
+      playerColor,
       fenAfterMove,
+      fenAfterOpponent: opponentReplySan ? game.fen() : null,
       assessment: data.assessment,
       concept: data.concept,
       followUpQuestion: data.followUpQuestion,
       opponentReply: opponentReplySan,
+      opponentExplanation: null,
       movesAdded: opponentReplySan ? 2 : 1,
       historyLenAfter: game.history().length,
       followUpAnswer: null,
@@ -486,6 +569,183 @@ closeModeModalBtn.addEventListener('click', () => {
   modeModalEl.classList.add('hidden');
 });
 
+// --- Saved games (persistence) ---
+
+function describeSavedGame(summary) {
+  const when = summary.updatedAt ? new Date(summary.updatedAt).toLocaleString('sv-SE') : '';
+  const moves = `${summary.moves || 0} move${summary.moves === 1 ? '' : 's'}`;
+  return `${summary.phase || 'full'} · ${moves}${when ? ` · ${when}` : ''}`;
+}
+
+function renderSavedGames(list) {
+  savedGamesListEl.innerHTML = '';
+
+  if (!Array.isArray(list) || list.length === 0) {
+    savedGamesListEl.textContent = 'No saved games yet.';
+    return;
+  }
+
+  for (const summary of list) {
+    const row = document.createElement('div');
+    row.className = 'saved-game-row';
+
+    const info = document.createElement('div');
+    info.className = 'saved-game-info';
+    const title = document.createElement('span');
+    title.className = 'saved-game-title';
+    title.textContent = summary.title;
+    const meta = document.createElement('span');
+    meta.className = 'saved-game-meta';
+    meta.textContent = describeSavedGame(summary);
+    info.append(title, meta);
+
+    const actions = document.createElement('div');
+    actions.className = 'saved-game-actions';
+
+    const loadBtn = document.createElement('button');
+    loadBtn.type = 'button';
+    loadBtn.className = 'btn btn-secondary';
+    loadBtn.textContent = 'Open';
+    loadBtn.addEventListener('click', () => handleLoadGame(summary.id));
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'btn btn-secondary saved-game-delete';
+    delBtn.textContent = 'Delete';
+    delBtn.addEventListener('click', () => handleDeleteSavedGame(summary.id, summary.title));
+
+    actions.append(loadBtn, delBtn);
+    row.append(info, actions);
+    savedGamesListEl.appendChild(row);
+  }
+}
+
+async function refreshSavedGames() {
+  try {
+    const res = await fetch('/api/games');
+    const data = await res.json().catch(() => ({}));
+    renderSavedGames(data.games || []);
+  } catch {
+    savedGamesListEl.textContent = 'Could not load saved games.';
+  }
+}
+
+async function handleSaveGame() {
+  if (isBusy) return;
+  if (game.history().length === 0) {
+    coachErrorEl.textContent = 'Play at least one move before saving a game.';
+    coachErrorEl.classList.remove('hidden');
+    return;
+  }
+
+  saveGameBtn.disabled = true;
+  const originalLabel = saveGameBtn.textContent;
+  saveGameBtn.textContent = 'Saving…';
+  coachErrorEl.classList.add('hidden');
+
+  // Record the side the human has been playing (from the latest coached move).
+  const lastEntry = sessionEntries[sessionEntries.length - 1];
+  const payload = {
+    title: `${activePhase.label} · ${new Date().toLocaleString('sv-SE')}`,
+    playerColor: lastEntry ? lastEntry.playerColor : 'White',
+    phase: activePhase.id,
+    phaseLabel: activePhase.label,
+    pgn: game.pgn(),
+    fen: game.fen(),
+    status: gameStatusEl.textContent,
+    entries: sessionEntries,
+  };
+
+  try {
+    const res = await fetch('/api/games', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error('Save failed');
+    await refreshSavedGames();
+  } catch {
+    coachErrorEl.textContent = 'Could not save the game. Please try again.';
+    coachErrorEl.classList.remove('hidden');
+  } finally {
+    saveGameBtn.disabled = false;
+    saveGameBtn.textContent = originalLabel;
+  }
+}
+
+async function handleLoadGame(id) {
+  if (isBusy) return;
+  coachErrorEl.classList.add('hidden');
+  try {
+    const res = await fetch(`/api/games/${encodeURIComponent(id)}`);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.game) throw new Error('Load failed');
+    applyLoadedGame(data.game);
+  } catch {
+    coachErrorEl.textContent = 'Could not open that saved game.';
+    coachErrorEl.classList.remove('hidden');
+  }
+}
+
+async function handleDeleteSavedGame(id, title) {
+  if (!window.confirm(`Delete saved game "${title}"?`)) return;
+  try {
+    const res = await fetch(`/api/games/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    if (!res.ok) throw new Error('Delete failed');
+    await refreshSavedGames();
+  } catch {
+    coachErrorEl.textContent = 'Could not delete that saved game.';
+    coachErrorEl.classList.remove('hidden');
+  }
+}
+
+function applyLoadedGame(saved) {
+  const phase = phases.find((p) => p.id === saved.phase) || activePhase;
+  activePhase = phase;
+  hasChosenModeOnce = true;
+
+  // Prefer replaying the PGN so the full move history is restored; fall back to the FEN.
+  let restored = new Chess();
+  let ok = false;
+  if (saved.pgn) {
+    try {
+      restored.loadPgn(saved.pgn);
+      ok = true;
+    } catch {
+      ok = false;
+    }
+  }
+  if (!ok && saved.fen) {
+    try {
+      restored = new Chess(saved.fen);
+      ok = true;
+    } catch {
+      ok = false;
+    }
+  }
+  if (!ok) restored = new Chess(phase.fen);
+  game = restored;
+
+  sessionEntries = Array.isArray(saved.entries) ? saved.entries : [];
+  selectedSquare = null;
+  lastMoveSquares = null;
+  coachErrorEl.classList.add('hidden');
+
+  activeModeBadgeEl.textContent = `Mode: ${phase.label}`;
+  phaseFocusTagEl.textContent = `${phase.label} focus`;
+  coachModeSummaryEl.textContent = `Opened: ${saved.title}`;
+
+  if (board) board.position(game.fen(), false);
+  clearHighlights();
+  updateBoardStatus();
+  renderFeedbackList();
+  modeModalEl.classList.add('hidden');
+}
+
+if (saveGameBtn) {
+  saveGameBtn.addEventListener('click', handleSaveGame);
+}
+
 async function bootstrap() {
   initBoard();
   updateBoardStatus();
@@ -502,6 +762,7 @@ async function bootstrap() {
     const phasesData = await phasesRes.json();
     phases = phasesData.phases || [];
     renderModeCards();
+    await refreshSavedGames();
   } catch (err) {
     coachErrorEl.textContent = `Could not initialize ChessCoach: ${err.message}`;
     coachErrorEl.classList.remove('hidden');

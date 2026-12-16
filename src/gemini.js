@@ -37,31 +37,54 @@ export function buildCoachingPrompt({
   legalReplyMoves,
   wantOpponentMove,
   gameStatus,
+  grounding,
 }) {
   const phaseConfig = getPhaseConfig(phase);
+  const hasEngine = grounding && grounding.available;
 
   const systemInstruction = [
     'You are ChessCoach, a supportive, concise chess teacher helping an improving player learn from their own moves.',
     'Write in plain, encouraging language. Avoid dense engine jargon or long move trees.',
-    'Be honest about uncertainty because you are analyzing without a chess engine (Stockfish).',
+    hasEngine
+      ? 'A chess engine (Stockfish) has analysed the position. Treat its evaluation and best-move facts as ground truth and explain them simply; do not contradict them.'
+      : 'Be honest about uncertainty, since no engine evaluation is available for this position.',
+    `The player you are coaching is playing ${playerColor}. Always speak from ${playerColor}'s point of view and never switch to the other side's perspective within this game.`,
+    `All numeric evaluations are given from ${playerColor}'s perspective: a positive number means ${playerColor} is doing well, a negative number means ${playerColor} is worse off.`,
     phaseConfig.coachFocus,
     'Return valid JSON matching the requested schema.',
   ].join(' ');
 
   const lines = [
     `Training mode: ${phaseConfig.label}`,
-    `Side that just moved: ${playerColor}`,
-    `Move played: ${move}`,
+    `You are coaching the player with the ${playerColor} pieces.`,
+    `Move just played by ${playerColor}: ${move}`,
     previousFen ? `Position before move (FEN): ${previousFen}` : null,
     `Current position after move (FEN): ${fen}`,
     pgn ? `Moves so far: ${pgn}` : null,
     gameStatus ? `Game state after move: ${gameStatus}` : null,
+  ];
+
+  if (hasEngine) {
+    lines.push('', 'Engine facts (Stockfish — objective, trust these over your own calculation):');
+    lines.push(`- Evaluation after the move: ${grounding.evalAfter} (from ${playerColor}'s perspective).`);
+    if (grounding.bestMoveSan) {
+      lines.push(`- The engine's preferred move in the previous position was: ${grounding.bestMoveSan}.`);
+    }
+    if (grounding.cpLoss !== null && grounding.cpLoss !== undefined && grounding.quality) {
+      lines.push(
+        `- Compared with the engine's best, ${playerColor}'s move gave up about ${grounding.cpLoss} centipawns, which counts as ${grounding.quality}.`
+      );
+    }
+    lines.push('Base your assessment on these engine facts.');
+  }
+
+  lines.push(
     '',
     'Provide brief coaching with:',
     '1. "assessment": 1-2 short sentences on what this move did well or badly in this position.',
     '2. "concept": 1 short concept name and a 1-sentence explanation relevant to this move and training mode.',
-    '3. "followUpQuestion": 1 short question asking the student to reflect on the position or plan next.',
-  ];
+    '3. "followUpQuestion": 1 short question asking the student to reflect on the position or plan next.'
+  );
 
   if (wantOpponentMove && Array.isArray(legalReplyMoves) && legalReplyMoves.length > 0) {
     lines.push(
@@ -97,6 +120,60 @@ export function buildFollowUpReplyPrompt({ fen, move, phase, coachEntry, student
     .join('\n');
 
   return { systemInstruction, userPrompt };
+}
+
+export function buildOpponentExplanationPrompt({
+  fen,
+  previousFen,
+  move,
+  playerColor,
+  phase,
+  grounding,
+}) {
+  const phaseConfig = getPhaseConfig(phase);
+  const opponentColor = playerColor === 'White' ? 'Black' : 'White';
+  const hasEngine = grounding && grounding.available;
+
+  const systemInstruction = [
+    'You are ChessCoach, a supportive, concise chess teacher.',
+    `The student is playing ${playerColor}; the opponent is ${opponentColor}.`,
+    `Your job is to get inside the opponent's head: explain the concrete idea behind ${opponentColor}'s last move — what they are developing, attacking, defending, controlling, preparing, or threatening, and what plan it points to.`,
+    `Name specific pieces and squares. Then, in one short clause, say what ${playerColor} should watch out for.`,
+    'Write 2-3 short, plain-language sentences. Do not give generic safety advice, and do not give long move variations.',
+    hasEngine
+      ? 'A chess engine (Stockfish) has analysed the position; use its evaluation as ground truth, but focus your answer on the human idea behind the move, not on engine numbers.'
+      : 'No engine evaluation is available; be honest about uncertainty.',
+    phaseConfig.coachFocus,
+  ].join(' ');
+
+  const lines = [
+    `Opponent (${opponentColor}) just played: ${move}`,
+    previousFen ? `Position before their move (FEN): ${previousFen}` : null,
+    `Position after their move (FEN): ${fen}`,
+  ];
+
+  if (hasEngine) {
+    lines.push('', 'Engine context (for your judgement only — do not just repeat these):');
+    lines.push(`- Evaluation now: ${grounding.evalAfter} (from ${playerColor}'s perspective).`);
+    if (grounding.opponentBestSan) {
+      lines.push(`- A strong reply for ${playerColor} would be: ${grounding.opponentBestSan}.`);
+    }
+  }
+
+  lines.push(
+    '',
+    `In 2-3 sentences, explain the idea and plan behind ${opponentColor}'s move ${move} (what it develops, attacks, controls, or threatens), then what ${playerColor} should watch out for.`
+  );
+
+  return { systemInstruction, userPrompt: lines.filter((line) => line !== null).join('\n') };
+}
+
+export async function requestOpponentExplanation(params, optionsOrFetch = fetch) {
+  const opts =
+    typeof optionsOrFetch === 'function' ? { fetchImpl: optionsOrFetch } : optionsOrFetch || {};
+  const { systemInstruction, userPrompt } = buildOpponentExplanationPrompt(params);
+  const { text, model } = await callGemini({ systemInstruction, userPrompt, ...opts });
+  return { explanation: text, model };
 }
 
 function buildResponseSchema(includeOpponentMove) {

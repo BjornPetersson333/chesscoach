@@ -9,7 +9,10 @@ import {
   getModelName,
   requestMoveCoaching,
   requestFollowUpReply,
+  requestOpponentExplanation,
 } from './src/gemini.js';
+import { groundMove } from './src/stockfish.js';
+import { listGames, getGame, saveGame, deleteGame } from './src/gameStorage.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -139,6 +142,108 @@ function resolveLegalOpponentMove(chess, suggestedMove) {
   return legalMoves[Math.floor(Math.random() * legalMoves.length)];
 }
 
+// Pick a "concept to learn" that fits how good the move actually was, so the
+// engine-only fallback varies instead of repeating one generic line.
+function conceptForQuality(quality) {
+  switch (quality) {
+    case 'a blunder':
+      return 'Blunder-check: before you move, scan what your opponent can capture, check, or fork.';
+    case 'a mistake':
+      return 'Threats first: spot what your opponent is attacking before you carry out your own plan.';
+    case 'a slight inaccuracy':
+      return 'Small edges: a slightly more active piece or square adds up over a whole game.';
+    case 'a good move':
+      return 'Solid choice: compare it with the engine’s top move to see whether something was even stronger.';
+    case 'an excellent move':
+      return 'Well judged: notice why this move works so you can reach for the same idea again.';
+    default:
+      return 'Engine comparison: measure your move against the engine’s choice to sharpen your judgement.';
+  }
+}
+
+// Build a coaching response from Stockfish facts alone, used when the Gemini API
+// is rate-limited ("busy"). Keeps the app responsive and grounded in engine truth.
+function engineOnlyCoaching({ grounding, playerColor, move }) {
+  const g = grounding;
+  const parts = [
+    `Stockfish evaluates the position after ${move} at ${g.evalAfter} from ${playerColor}'s perspective.`,
+  ];
+  if (g.quality) parts.push(`That makes ${move} ${g.quality}.`);
+  if (g.bestMoveSan && typeof g.cpLoss === 'number' && g.cpLoss > 20) {
+    parts.push(`The engine preferred ${g.bestMoveSan}.`);
+  }
+
+  const concept = conceptForQuality(g.quality);
+
+  const playedBest =
+    !g.bestMoveSan || g.bestMoveSan === move || (typeof g.cpLoss === 'number' && g.cpLoss <= 20);
+  const followUpQuestion =
+    !playedBest && g.bestMoveSan
+      ? `Why might ${g.bestMoveSan} be stronger than ${move} here?`
+      : 'What is your plan for the next few moves?';
+
+  return {
+    assessment: parts.join(' '),
+    concept,
+    followUpQuestion,
+    opponentMove: g.opponentBestSan || null,
+    model: 'stockfish-engine',
+  };
+}
+
+const PIECE_NAMES = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
+const CENTRE_SQUARES = new Set(['d4', 'e4', 'd5', 'e5', 'c4', 'c5', 'f4', 'f5']);
+
+// Describe, in words, what the opponent's move concretely does — derived from chess.js
+// move flags. Used by the engine-only fallback so it reads specifically, not generically.
+function describeOpponentMove(previousFen, san) {
+  if (!previousFen) return null;
+  try {
+    const chess = new Chess(previousFen);
+    const m = chess.move(san);
+    if (!m) return null;
+
+    const piece = PIECE_NAMES[m.piece] || 'piece';
+    const ideas = [];
+
+    if (m.flags.includes('k') || m.flags.includes('q')) {
+      ideas.push('castles, tucking the king away and connecting the rooks');
+    } else if (m.flags.includes('c') || m.flags.includes('e')) {
+      ideas.push(`captures your ${PIECE_NAMES[m.captured] || 'piece'} on ${m.to}`);
+    } else if (m.flags.includes('p')) {
+      ideas.push(`promotes a pawn on ${m.to}`);
+    } else if ((m.piece === 'n' || m.piece === 'b') && (m.from[1] === '1' || m.from[1] === '8')) {
+      ideas.push(`develops the ${piece} to ${m.to}, bringing a new piece into play`);
+    } else if (m.piece === 'p' && CENTRE_SQUARES.has(m.to)) {
+      ideas.push(`pushes a pawn to ${m.to}, fighting for the centre`);
+    } else if (m.piece === 'p') {
+      ideas.push(`advances a pawn to ${m.to}`);
+    } else {
+      ideas.push(`repositions the ${piece} to ${m.to}`);
+    }
+
+    if (chess.isCheck()) ideas.push('and gives check, forcing your reply');
+    return ideas.join(' ');
+  } catch {
+    return null;
+  }
+}
+
+// Explain the opponent's move from Stockfish facts alone, when the AI is busy.
+function engineOnlyOpponentExplanation({ grounding, playerColor, move, previousFen }) {
+  const g = grounding;
+  const idea = describeOpponentMove(previousFen, move);
+  const bits = [];
+  bits.push(idea ? `With ${move}, your opponent ${idea}.` : `Your opponent played ${move}.`);
+  bits.push(
+    `Stockfish rates the position at ${g.evalAfter} from ${playerColor}'s perspective${
+      g.opponentBestSan ? `, and a strong reply for you is ${g.opponentBestSan}` : ''
+    }.`
+  );
+  bits.push('(This is Stockfish’s read — for the deeper plan behind the move, try again when the AI coach is free.)');
+  return bits.join(' ');
+}
+
 function serveFile(res, filePath, contentType) {
   fs.readFile(filePath, (err, data) => {
     if (err) {
@@ -157,6 +262,7 @@ function serveFile(res, filePath, contentType) {
 export function createRequestHandler({
   coachMoveFn = requestMoveCoaching,
   coachReplyFn = requestFollowUpReply,
+  explainOpponentFn = requestOpponentExplanation,
 } = {}) {
   return async (req, res) => {
     try {
@@ -201,18 +307,43 @@ export function createRequestHandler({
         const legalReplyMoves =
           wantOpponentMove && !chess.isGameOver() ? chess.moves() : [];
         const gameStatus = describeGameStatus(chess);
+        const resolvedPlayerColor =
+          playerColor || (chess.turn() === 'w' ? 'Black' : 'White');
 
-        const coaching = await coachMoveFn({
-          fen,
+        // Ground the coaching in an objective Stockfish evaluation. Never throws:
+        // if the engine is unavailable it returns { available:false } and coaching
+        // continues without engine facts.
+        const grounding = await groundMove({
           previousFen,
-          move,
-          playerColor: playerColor || (chess.turn() === 'w' ? 'Black' : 'White'),
-          phase,
-          pgn,
-          legalReplyMoves,
-          wantOpponentMove: Boolean(wantOpponentMove) && !chess.isGameOver(),
-          gameStatus,
+          fen,
+          playerColor: resolvedPlayerColor,
         });
+
+        let coaching;
+        let coachSource = 'ai';
+        try {
+          coaching = await coachMoveFn({
+            fen,
+            previousFen,
+            move,
+            playerColor: resolvedPlayerColor,
+            phase,
+            pgn,
+            legalReplyMoves,
+            wantOpponentMove: Boolean(wantOpponentMove) && !chess.isGameOver(),
+            gameStatus,
+            grounding,
+          });
+        } catch (coachErr) {
+          // If the AI is just rate-limited ("busy") and we have an engine evaluation,
+          // answer from Stockfish instead of failing. Real config errors still surface.
+          if (coachErr.code === 'COACH_BUSY' && grounding.available) {
+            coaching = engineOnlyCoaching({ grounding, playerColor: resolvedPlayerColor, move });
+            coachSource = 'engine';
+          } else {
+            throw coachErr;
+          }
+        }
 
         let validatedOpponentMove = null;
         if (wantOpponentMove && !chess.isGameOver()) {
@@ -225,7 +356,17 @@ export function createRequestHandler({
           followUpQuestion: coaching.followUpQuestion,
           opponentMove: validatedOpponentMove,
           model: coaching.model,
+          source: coachSource,
           gameStatus,
+          engine: grounding.available
+            ? {
+                available: true,
+                eval: grounding.evalAfter,
+                bestMove: grounding.bestMoveSan,
+                cpLoss: grounding.cpLoss,
+                quality: grounding.quality,
+              }
+            : { available: false },
         });
       }
 
@@ -246,6 +387,81 @@ export function createRequestHandler({
         });
 
         return sendJson(res, 200, result);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/explain-opponent') {
+        const body = await readJsonBody(req);
+        const { fen, previousFen, move, playerColor, phase = 'full' } = body;
+
+        if (!fen || !move) {
+          return sendJson(res, 400, { error: 'Both "fen" and "move" are required.' });
+        }
+        try {
+          new Chess(fen);
+        } catch {
+          return sendJson(res, 400, { error: 'Invalid FEN position.' });
+        }
+
+        const resolvedPlayerColor = playerColor || 'White';
+        const grounding = await groundMove({ previousFen, fen, playerColor: resolvedPlayerColor });
+
+        let explanation;
+        let source = 'ai';
+        try {
+          const result = await explainOpponentFn({
+            fen,
+            previousFen,
+            move,
+            playerColor: resolvedPlayerColor,
+            phase,
+            grounding,
+          });
+          explanation = result.explanation;
+        } catch (explainErr) {
+          if (explainErr.code === 'COACH_BUSY' && grounding.available) {
+            explanation = engineOnlyOpponentExplanation({
+              grounding,
+              playerColor: resolvedPlayerColor,
+              move,
+              previousFen,
+            });
+            source = 'engine';
+          } else {
+            throw explainErr;
+          }
+        }
+
+        return sendJson(res, 200, {
+          explanation,
+          source,
+          engine: grounding.available ? { eval: grounding.evalAfter } : { available: false },
+        });
+      }
+
+      // --- Saved games (persistence) ---
+      if (pathname === '/api/games' && req.method === 'GET') {
+        return sendJson(res, 200, { games: listGames() });
+      }
+
+      if (pathname === '/api/games' && req.method === 'POST') {
+        const body = await readJsonBody(req, 512 * 1024);
+        const saved = saveGame(body);
+        return sendJson(res, 201, { game: saved });
+      }
+
+      if (pathname.startsWith('/api/games/') && req.method === 'GET') {
+        const id = pathname.slice('/api/games/'.length);
+        const game = getGame(id);
+        if (!game) return sendJson(res, 404, { error: 'Saved game not found.' });
+        return sendJson(res, 200, { game });
+      }
+
+      if (pathname.startsWith('/api/games/') && req.method === 'DELETE') {
+        const id = pathname.slice('/api/games/'.length);
+        const removed = deleteGame(id);
+        return removed
+          ? sendJson(res, 200, { ok: true })
+          : sendJson(res, 404, { error: 'Saved game not found.' });
       }
 
       if (req.method === 'GET') {

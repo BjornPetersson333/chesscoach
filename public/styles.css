@@ -456,6 +456,124 @@ code {
   background: #26323f;
 }
 
+/* "Why did the opponent play …?" button + answer */
+.opponent-explain {
+  margin-top: 0.15rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--border);
+}
+
+.explain-btn {
+  width: 100%;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid rgba(77, 163, 255, 0.45);
+  border-radius: 8px;
+  padding: 0.6rem 0.85rem;
+  font-size: 0.9rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+}
+
+.explain-btn::before {
+  content: '💡';
+  font-size: 1.05rem;
+  line-height: 1;
+}
+
+.explain-btn:hover:not(:disabled) {
+  background: rgba(77, 163, 255, 0.24);
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+
+.explain-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.opponent-answer {
+  margin-top: 0.3rem;
+  font-size: 0.9rem;
+  background: var(--accent-soft);
+  border: 1px solid rgba(77, 163, 255, 0.28);
+  border-radius: 8px;
+  padding: 0.6rem 0.8rem;
+}
+
+/* Saved games panel */
+.saved-games-card {
+  margin-top: 0.1rem;
+}
+
+.saved-games-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-height: 220px;
+  overflow-y: auto;
+  font-size: 0.88rem;
+  color: var(--text-muted);
+}
+
+.saved-game-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.5rem 0.65rem;
+}
+
+.saved-game-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.saved-game-title {
+  color: var(--text);
+  font-weight: 600;
+  font-size: 0.88rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.saved-game-meta {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.saved-game-actions {
+  display: flex;
+  gap: 0.35rem;
+  flex-shrink: 0;
+}
+
+.saved-game-actions .btn {
+  padding: 0.3rem 0.6rem;
+  font-size: 0.8rem;
+}
+
+.saved-game-delete {
+  color: var(--danger);
+  border-color: rgba(248, 113, 113, 0.4);
+}
+
+.saved-game-delete:hover:not(:disabled) {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+}
+
 /* Modal */
 .modal-backdrop {
   position: fixed;

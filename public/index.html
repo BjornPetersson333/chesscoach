@@ -63,6 +63,14 @@
           </div>
           <div id="move-history" class="move-history">No moves played yet.</div>
         </div>
+
+        <div class="moves-card saved-games-card">
+          <div class="moves-header">
+            <h2>Saved games</h2>
+            <button id="save-game-btn" type="button" class="btn btn-secondary">Save game</button>
+          </div>
+          <div id="saved-games-list" class="saved-games-list">No saved games yet.</div>
+        </div>
       </section>
 
       <section class="coach-column" aria-label="AI Coach feedback">
@@ -79,9 +87,9 @@
         </div>
 
         <div class="roadmap-note" role="note">
-          <strong>Planned next steps:</strong> Engine-verified analysis (<strong>Stockfish</strong>)
-          and showing what strong master players played in similar positions are planned next steps.
-          Current coaching is generated directly by Gemini from the board position.
+          <strong>Now live:</strong> every move is grounded in <strong>Stockfish</strong> analysis,
+          and the coach keeps working even when the AI is busy. Saved games remember your whole
+          session. <strong>Next:</strong> opening data from master games.
         </div>
 
         <div id="coach-error" class="coach-error hidden" role="alert"></div>

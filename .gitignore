@@ -2,3 +2,6 @@ node_modules/
 .env
 .env.local
 *.log
+data/
+praktik.txt
+Support- och servicearbete 1.txt
