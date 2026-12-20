@@ -202,7 +202,7 @@ function renderFeedbackList() {
       const submitBtn = document.createElement('button');
       submitBtn.type = 'submit';
       submitBtn.className = 'btn btn-secondary';
-      submitBtn.textContent = 'Ask';
+      submitBtn.textContent = 'Send answer';
 
       form.addEventListener('submit', async (event) => {
         event.preventDefault();
@@ -365,6 +365,7 @@ async function handleUserMove(moveResult, previousFen) {
       assessment: data.assessment,
       concept: data.concept,
       followUpQuestion: data.followUpQuestion,
+      engine: data.engine || null,
       opponentReply: opponentReplySan,
       opponentExplanation: null,
       movesAdded: opponentReplySan ? 2 : 1,
