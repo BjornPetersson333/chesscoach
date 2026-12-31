@@ -1,21 +1,27 @@
-# ChessCoach
+# ♟️ ChessCoach
 
-ChessCoach is a minimal AI-powered chess training web app that helps players improve by learning directly from their own moves.
+ChessCoach is an AI-powered chess training web app that helps players improve by learning directly from their own moves — with coaching **grounded in a real chess engine**, so the advice is accurate instead of guesswork.
+
+**Live demo:** http://13.61.189.77:3000 — running on AWS EC2.
 
 ## Features
 
-- **Interactive legal-move chessboard** powered by [`chessboard.js`](https://chessboardjs.com/) and [`chess.js`](https://github.com/jhlywa/chess.js), supporting both **drag-and-drop** and **click-to-move** with legal target highlighting.
-- **Gemini AI Coach** (`POST /api/coach`): after each move, sends the board position (FEN), move played, and selected training phase to the Google Gemini API and displays brief, plain-language feedback:
-  - What the move did well or badly
-  - One chess concept to learn
-  - A short follow-up question (with an inline reply box to discuss your answer with the coach)
-- **Phase-focused training modes**:
-  - **Opening** — starts from the standard initial position (`rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1`) and focuses on development, center control, and king safety.
-  - **Middlegame** — starts from a representative Giuoco Pianissimo middlegame FEN and focuses on piece coordination, plans, and tactics.
-  - **Endgame** — starts from a representative rook-and-pawn endgame FEN and focuses on king activity, rook placement, and pawn structure.
-  - **Full game** — starts from move 1 and adapts coaching as the game progresses.
-- **Running session feedback list**: keeps all coaching cards from the current session visible so you can review how your decisions evolved.
-- **Optional opponent auto-reply**: let the AI play a legal reply move automatically, or uncheck **Opponent auto-reply** to play both sides manually.
+- **Engine-grounded AI coaching.** Before every tip, the position is analysed by **Stockfish 19** (WebAssembly, running locally in Node). Stockfish's objective evaluation and best move are passed to the Google Gemini API as ground truth, so the coach explains real chess facts in plain language instead of hallucinating tactics.
+- **Interactive legal-move chessboard** powered by [`chessboard.js`](https://chessboardjs.com/) and [`chess.js`](https://github.com/jhlywa/chess.js), with **drag-and-drop** and **click-to-move**, legal-target highlighting, and board flipping.
+- **Per-move coaching** (`POST /api/coach`): what the move did well or badly, one chess concept to learn, and a short follow-up question — with an inline reply box to discuss your answer with the coach.
+- **Opponent-move explanations** (`POST /api/explain-opponent`): get inside the opponent's head — what their last move develops, attacks, controls, or threatens, and what you should watch out for.
+- **Graceful engine-only fallback.** If the AI service is busy or rate-limited, ChessCoach still gives useful, position-specific feedback from the engine alone — coaching never just fails.
+- **Phase-focused training modes:**
+  - **Opening** — development, center control, and king safety.
+  - **Middlegame** — piece coordination, plans, and tactics.
+  - **Endgame** — king activity, rook placement, and pawn structure.
+  - **Full game** — starts from move 1 and adapts as the game progresses.
+- **Save & revisit games** (`/api/games`): games are persisted as JSON so you can reopen and review earlier sessions.
+- **Running session feedback:** all coaching cards from the current session stay visible, so you can see how your decisions evolved.
+
+## Tech stack
+
+Node.js (ES modules, built-in `http` server) · Google Gemini API · **Stockfish 19** (WASM) · chess.js · chessboard.js · deployed on **AWS EC2** as a systemd service.
 
 ## Setup
 
@@ -48,9 +54,9 @@ GEMINI_API_KEY=your_actual_gemini_api_key
 # PORT=3000
 ```
 
-> **Security note:** Never hardcode your API key or commit `.env` to version control. `.gitignore` excludes `.env` and `.env.local`.
+> **Security note:** Never hardcode your API key or commit `.env` to version control. `.gitignore` excludes `.env` and `.env.local`, and the key is read only from the environment.
 
-### Running the App
+### Running the app
 
 ```bash
 npm start
@@ -58,7 +64,7 @@ npm start
 
 Then open [http://localhost:3000](http://localhost:3000) in your browser.
 
-### Running Tests
+### Running tests
 
 ```bash
 npm test
@@ -66,16 +72,25 @@ npm test
 
 ## Architecture
 
-- `server.js` — Node HTTP server serving static assets, vendored frontend dependencies (`chessboard.js`, `chess.js`, `jquery`), and JSON API endpoints (`/api/health`, `/api/phases`, `/api/coach`, `/api/coach/reply`).
-- `src/phases.js` — Starting FENs and coaching focus instructions for Opening, Middlegame, Endgame, and Full game modes.
-- `src/gemini.js` — Prompt builders and structured JSON calls to the Google Gemini `generateContent` API using `process.env.GEMINI_API_KEY`.
-- `public/` — Browser UI (`index.html`, `styles.css`, `app.js`, and local SVG piece assets under `public/img/chesspieces/`).
+- `server.js` — Node HTTP server serving static assets, vendored frontend dependencies (`chessboard.js`, `chess.js`, `jquery`), and the JSON API (`/api/health`, `/api/phases`, `/api/coach`, `/api/coach/reply`, `/api/explain-opponent`, `/api/games`). Also contains the engine-only fallback coaching used when the AI service is unavailable.
+- `src/stockfish.js` — objective analysis via the Stockfish engine (WASM, runs locally in Node); grounds the coach in real evaluations and best moves before Gemini is called.
+- `src/gemini.js` — prompt builders and structured JSON calls to the Google Gemini `generateContent` API, using `process.env.GEMINI_API_KEY`.
+- `src/phases.js` — starting FENs and coaching focus for Opening, Middlegame, Endgame, and Full game modes.
+- `src/gameStorage.js` — save, list, load, and delete persisted games.
+- `public/` — browser UI (`index.html`, `styles.css`, `app.js`, and local SVG piece assets under `public/img/chesspieces/`).
+- `test/` — tests run with the built-in Node test runner.
 
-## Planned next steps
+## Deployment
 
-Currently, ChessCoach sends positions directly to Gemini without an engine or opening database, and includes an explicit UI notice explaining these limitations. Planned next steps are:
+ChessCoach runs live on **AWS EC2** as a `systemd` service (auto-restart on failure), serving on port 3000. The Gemini API key is supplied through an environment variable on the server — never committed to the repository.
 
-1. **Stockfish engine grounding for accurate evaluation**: Run Stockfish (e.g., via WebAssembly or a local UCI worker) before calling Gemini so the coach receives objective centipawn/mate evaluations, missed tactics, and best-move alternatives—eliminating tactical hallucinations and grounding plain-language explanations in real chess truth.
-2. **Master/grandmaster move data from similar positions**: Query master game databases (such as the **Lichess Masters opening explorer** API) to show what strong master and grandmaster players played in the current or similar positions, along with win/draw/loss statistics.
-3. **Deeper per-phase training**: Expand each mode (Opening, Middlegame, Endgame) from a single representative FEN into curated puzzle/sparring themes (e.g., pawn breaks, bishop vs. knight endgames, king opposition, and specific opening repertoires).
-4. **Learning from the user's recurring mistakes over time**: Persist anonymized session summaries and mistake tags (e.g., hanging pieces, delayed castling, passive rooks) across sessions so the coach can highlight recurring habits and tailor future training positions to the player's weaknesses.
+## Roadmap
+
+- **Master/grandmaster move data** from similar positions (e.g. the Lichess Masters opening explorer API), with win/draw/loss statistics.
+- **Deeper per-phase training**: expand each mode from a single representative position into curated puzzle/sparring themes (pawn breaks, bishop vs. knight endgames, king opposition, specific opening repertoires).
+- **Learning from recurring mistakes over time**: persist per-move engine data and mistake tags across sessions so the coach can surface recurring habits (e.g. hanging pieces, delayed castling, passive rooks) and tailor future training to the player's weaknesses.
+- **Multi-provider AI fallback**: support additional AI providers so coaching stays available if one service is down.
+
+## License
+
+See [`LICENSE`](LICENSE). All rights reserved — please ask before reusing the code.
