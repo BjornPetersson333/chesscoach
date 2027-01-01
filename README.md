@@ -3,6 +3,7 @@
 ChessCoach is an AI-powered chess training web app that helps players improve by learning directly from their own moves — with coaching **grounded in a real chess engine**, so the advice is accurate instead of guesswork.
 
 **Live demo:** http://13.61.189.77:3000 — running on AWS EC2.
+![ChessCoach — engine-grounded AI chess coaching](chesscoach-screenshot.png)
 
 ## Features
 
